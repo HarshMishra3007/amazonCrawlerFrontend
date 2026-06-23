@@ -172,26 +172,46 @@ export default function AdminPage() {
   };
 
   const loadProducts = async () => {
-    const p = await fetchProducts(undefined, { fresh: true });
-    setProducts(p);
-    if (p.length > 0 && ownProductId === '') setOwnProductId(p[0].id);
-    if (p.length > 0 && ownProductId !== '' && !p.some((product) => product.id === ownProductId)) {
-      setOwnProductId(p[0].id);
+    const [p, catalog] = await Promise.all([
+      fetchProducts(undefined, { fresh: true }),
+      fetchProductCatalog(),
+    ]);
+    const mergedProducts = mergeCrawlFieldsFromCatalog(p, catalog, []);
+    setProducts(mergedProducts);
+
+    const pendingIds = catalog
+      .filter((item) => item.lastCrawlStatus === 'PENDING')
+      .map((item) => item.id);
+    if (pendingIds.length > 0) {
+      setCrawlWatchIds(pendingIds);
+      setCrawlWatchActive(true);
     }
-    if (p.length === 0) setOwnProductId('');
-    return p;
+
+    if (mergedProducts.length > 0 && ownProductId === '') setOwnProductId(mergedProducts[0].id);
+    if (
+      mergedProducts.length > 0 &&
+      ownProductId !== '' &&
+      !mergedProducts.some((product) => product.id === ownProductId)
+    ) {
+      setOwnProductId(mergedProducts[0].id);
+    }
+    if (mergedProducts.length === 0) setOwnProductId('');
+    return { products: mergedProducts, catalog };
   };
 
-  const loadCompetitorLinks = async (productId: number) => {
+  const loadCompetitorLinks = async (productId: number, catalog?: AdminCatalogItem[]) => {
     const links = await fetchCompetitorLinks(productId);
-    setCompetitorLinks(links);
-    return links;
+    const mergedLinks = catalog
+      ? mergeCrawlFieldsFromCatalog(links, catalog, crawlWatchIds)
+      : links;
+    setCompetitorLinks(mergedLinks);
+    return mergedLinks;
   };
 
   const load = async () => {
-    const p = await loadProducts();
-    if (p.length > 0 && ownProductId !== '') {
-      await loadCompetitorLinks(Number(ownProductId));
+    const { products: mergedProducts, catalog } = await loadProducts();
+    if (mergedProducts.length > 0 && ownProductId !== '') {
+      await loadCompetitorLinks(Number(ownProductId), catalog);
     } else {
       setCompetitorLinks([]);
     }
@@ -203,7 +223,13 @@ export default function AdminPage() {
 
   useEffect(() => {
     if (!authed || ownProductId === '') return;
-    loadCompetitorLinks(Number(ownProductId)).catch(() => setError('Failed to load competitor links'));
+    fetchProductCatalog()
+      .then((catalog) =>
+        fetchCompetitorLinks(Number(ownProductId)).then((links) =>
+          setCompetitorLinks(mergeCrawlFieldsFromCatalog(links, catalog, crawlWatchIds)),
+        ),
+      )
+      .catch(() => setError('Failed to load competitor links'));
   }, [authed, ownProductId]);
 
   const hasPendingCrawl =
