@@ -1,0 +1,56 @@
+@import "tailwindcss";
+
+@theme {
+  --color-amazon-bg: #eaeded;
+  --color-amazon-navy: #131921;
+  --color-amazon-navy-light: #232f3e;
+  --color-amazon-orange: #ff9900;
+  --color-amazon-orange-dark: #e88b00;
+  --color-amazon-link: #007185;
+  --color-amazon-link-hover: #c7511f;
+}
+
+body {
+  @apply bg-amazon-bg text-slate-900 antialiased;
+  font-family: "Amazon Ember", Arial, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html {
+  overflow-x: hidden;
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* iPhone SE and other narrow phones (320px) */
+@media (max-width: 374px) {
+  .chart-tight .recharts-legend-item-text {
+    font-size: 10px !important;
+  }
+}
+
+.chart-tight .recharts-legend-wrapper {
+  width: 100% !important;
+  left: 0 !important;
+  right: 0 !important;
+}
+
+.chart-tight .recharts-default-legend {
+  display: flex !important;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px 10px;
+  margin: 0 !important;
+  padding: 0 4px;
+}
+
+.chart-tight .recharts-legend-item {
+  margin-right: 0 !important;
+  white-space: normal !important;
+}
