@@ -97,6 +97,37 @@ export default function AdminPage() {
   const [editingLinkId, setEditingLinkId] = useState<number | null>(null);
   const [editCompetitorAsin, setEditCompetitorAsin] = useState('');
   const [editCompetitorOwnProductId, setEditCompetitorOwnProductId] = useState<number | ''>('');
+  const [crawlWatchActive, setCrawlWatchActive] = useState(false);
+
+  const markCrawlPending = (ids: number[]) => {
+    const idSet = new Set(ids);
+    setProducts((prev) =>
+      prev.map((p) => (idSet.has(p.id) ? { ...p, lastCrawlStatus: 'PENDING' as const } : p)),
+    );
+    setCompetitorLinks((prev) =>
+      prev.map((c) => (idSet.has(c.id) ? { ...c, lastCrawlStatus: 'PENDING' as const } : c)),
+    );
+  };
+
+  const beginCrawlWatch = (ids: number[]) => {
+    if (ids.length > 0) markCrawlPending(ids);
+    setCrawlWatchActive(true);
+  };
+
+  const refreshCrawlStatus = async () => {
+    const [p, catalog] = await Promise.all([
+      fetchProducts(undefined, { fresh: true }),
+      fetchProductCatalog(),
+    ]);
+    setProducts(p);
+    if (ownProductId !== '') {
+      const links = await fetchCompetitorLinks(Number(ownProductId));
+      setCompetitorLinks(links);
+    }
+    const anyPending = catalog.some((item) => item.lastCrawlStatus === 'PENDING');
+    if (!anyPending) setCrawlWatchActive(false);
+    return p;
+  };
 
   const loadProducts = async () => {
     const p = await fetchProducts(undefined, { fresh: true });
@@ -134,14 +165,17 @@ export default function AdminPage() {
   }, [authed, ownProductId]);
 
   const hasPendingCrawl =
+    crawlWatchActive ||
     products.some((p) => p.lastCrawlStatus === 'PENDING') ||
     competitorLinks.some((c) => c.lastCrawlStatus === 'PENDING');
 
   useEffect(() => {
     if (!authed || !hasPendingCrawl) return;
+
+    void refreshCrawlStatus();
     const interval = window.setInterval(() => {
-      load().catch(() => {});
-    }, 5000);
+      refreshCrawlStatus().catch(() => {});
+    }, 3000);
     return () => window.clearInterval(interval);
   }, [authed, hasPendingCrawl]);
 
@@ -188,7 +222,11 @@ export default function AdminPage() {
       const result = await createProductsBulk(asins);
       setProductAsinsText('');
       notifyBulkResult(result, asins.length === 1 ? 'product' : 'products');
-      await load();
+      const newIds = result.results
+        .filter((item) => item.success && item.productId != null)
+        .map((item) => item.productId as number);
+      if (newIds.length > 0) beginCrawlWatch(newIds);
+      await refreshCrawlStatus();
     } catch {
       setError('Failed to add products — check ASIN format');
     } finally {
@@ -253,7 +291,11 @@ export default function AdminPage() {
       const result = await createCompetitorsBulk(asins, ownProductId);
       setCompetitorAsinsText('');
       notifyBulkResult(result, asins.length === 1 ? 'competitor' : 'competitors');
-      await load();
+      const newIds = result.results
+        .filter((item) => item.success && item.productId != null)
+        .map((item) => item.productId as number);
+      beginCrawlWatch([ownProductId, ...newIds]);
+      await refreshCrawlStatus();
     } catch {
       setError('Failed to add competitors');
     } finally {
@@ -264,8 +306,17 @@ export default function AdminPage() {
   const handleOwnProductCrawl = async (id: number) => {
     try {
       await triggerProductCrawl(id);
+      let watchIds = [id];
+      try {
+        const links = await fetchCompetitorLinks(id);
+        watchIds = [id, ...links.map((l) => l.id)];
+        if (ownProductId === id) setCompetitorLinks(links);
+      } catch {
+        // competitor links optional for status watch
+      }
+      beginCrawlWatch(watchIds);
       notify('Crawl started for your product and all linked competitors');
-      await load();
+      await refreshCrawlStatus();
     } catch {
       setError('Could not start crawl — another crawl may already be running');
     }
@@ -274,8 +325,9 @@ export default function AdminPage() {
   const handleCompetitorCrawl = async (id: number) => {
     try {
       await triggerProductCrawl(id);
+      beginCrawlWatch([id]);
       notify(`Crawl started for competitor product ${id}`);
-      await load();
+      await refreshCrawlStatus();
     } catch {
       setError('Could not start crawl — another crawl may already be running');
     }
@@ -301,8 +353,17 @@ export default function AdminPage() {
     try {
       await updateOwnProductAsin(productId, asin);
       cancelEditProduct();
+      let watchIds = [productId];
+      try {
+        const links = await fetchCompetitorLinks(productId);
+        watchIds = [productId, ...links.map((l) => l.id)];
+        if (ownProductId === productId) setCompetitorLinks(links);
+      } catch {
+        // ignore
+      }
+      beginCrawlWatch(watchIds);
       notify('Product updated — crawling your product and all linked competitors…');
-      await load();
+      await refreshCrawlStatus();
     } catch {
       setError('Failed to update product — check listing ID or duplicates');
     }
@@ -337,11 +398,21 @@ export default function AdminPage() {
       await updateCompetitor(item.linkId, asin, Number(editCompetitorOwnProductId));
 
       cancelEditCompetitor();
-      if (editCompetitorOwnProductId !== ownProductId) {
-        setOwnProductId(Number(editCompetitorOwnProductId));
+      const linkedOwnId = Number(editCompetitorOwnProductId);
+      if (linkedOwnId !== ownProductId) {
+        setOwnProductId(linkedOwnId);
       }
+      let watchIds = [item.id];
+      try {
+        const links = await fetchCompetitorLinks(linkedOwnId);
+        watchIds = [linkedOwnId, ...links.map((l) => l.id)];
+        setCompetitorLinks(links);
+      } catch {
+        // ignore
+      }
+      beginCrawlWatch(watchIds);
       notify('Competitor updated — crawling linked product and all its competitors…');
-      await load();
+      await refreshCrawlStatus();
     } catch {
       setError('Failed to update competitor — check listing ID, product link, or duplicates');
     }

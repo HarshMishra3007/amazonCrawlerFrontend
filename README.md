@@ -2,7 +2,14 @@
 
 React dashboard for the [Amazon Product Intelligence API](https://github.com/HarshMishra3007/amazonCrawlerBackend) backend.
 
-**Production API:** `https://amazoncrawlerbackend.onrender.com`
+## Live demo
+
+| | URL |
+|---|-----|
+| **Frontend** | Deploy on Netlify — set `VITE_API_URL` below, then add your Netlify URL here |
+| **Backend API** | https://amazoncrawlerbackend.onrender.com |
+| **Frontend repo** | https://github.com/HarshMishra3007/amazonCrawlerFrontend |
+| **Backend repo** | https://github.com/HarshMishra3007/amazonCrawlerBackend |
 
 ## Features
 
@@ -22,32 +29,29 @@ Open `http://localhost:5173`. Leave `VITE_API_URL` empty — Vite proxies `/api`
 
 Set `CORS_ALLOWED_ORIGINS=http://localhost:5173` on the backend for local dev.
 
-## Production deployment (Vercel / Netlify)
+## Production deployment (Netlify)
 
-### 1. Environment variable (required at build time)
+1. Import **amazonCrawlerFrontend** from GitHub on [Netlify](https://netlify.com)
+2. Build settings are in `netlify.toml` (or use: build `npm run build`, publish `dist`)
+3. **Environment variable** (required):
 
 | Variable | Value |
 |----------|-------|
 | `VITE_API_URL` | `https://amazoncrawlerbackend.onrender.com` |
 
-### 2. Backend CORS
-
-On Render, set `CORS_ALLOWED_ORIGINS` to your frontend URL, e.g.:
+4. On **Render** (backend), set `CORS_ALLOWED_ORIGINS` to your Netlify URL:
 
 ```
-https://your-app.vercel.app,http://localhost:5173
+https://your-site.netlify.app,http://localhost:5173
 ```
 
-### 3. Build settings
+SPA routing: `public/_redirects` and `netlify.toml`.
 
-| Setting | Value |
-|---------|-------|
-| Build command | `npm run build` |
-| Output directory | `dist` |
+### Vercel (alternative)
 
-SPA routing is configured via `vercel.json` (Vercel) and `public/_redirects` (Netlify).
+Same `VITE_API_URL`; use `vercel.json` for SPA rewrites.
 
-### 4. Verify locally against production API
+### Verify locally against production API
 
 ```bash
 VITE_API_URL=https://amazoncrawlerbackend.onrender.com npm run build
@@ -69,3 +73,22 @@ Use the credentials set in Render (`ADMIN_USERNAME` / `ADMIN_PASSWORD`).
 ## Tech stack
 
 React 19, TypeScript, Vite 8, Tailwind CSS 4, React Router 7, Axios, Recharts
+
+## Known production limitations
+
+### Intermittent crawl failures (timeouts)
+
+On cloud hosting (Render), crawls may fail with:
+
+`Timeout exceeded waiting for #productTitle`
+
+**Why:**
+
+1. **Amazon anti-bot** — Datacenter IPs are often flagged. Amazon may serve CAPTCHA or non-product pages without the expected title selector.
+2. **Heavy pages** — Amazon loads slowly in headless Chromium, especially on limited cloud memory.
+3. **Web scraping** — This project uses Playwright, not Amazon’s official API. Scraping breaks when Amazon changes HTML or blocks bots.
+4. **Retries** — Backend retries up to 3 times; some products succeed on retry, others stay `FAILED` until the next scheduled crawl.
+
+The dashboard shows `PENDING` / `SUCCESS` / `FAILED` accordingly. Occasional failures in production are expected for this architecture.
+
+**Production hardening (out of scope for demo):** residential proxy, Amazon SP-API, dedicated crawler workers with more RAM.

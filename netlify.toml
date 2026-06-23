@@ -1,0 +1,10 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+# Set VITE_API_URL=https://amazoncrawlerbackend.onrender.com in Netlify UI → Environment variables
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
