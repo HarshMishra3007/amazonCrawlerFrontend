@@ -15,7 +15,7 @@ import { fetchProducts } from '../api/products';
 import { clearAuth, getStoredAuth, storeAuth } from '../api/client';
 import OwnProductSelect from '../components/OwnProductSelect';
 import StatusBadge from '../components/StatusBadge';
-import type { AdminCatalogItem, BulkImportResponse, CrawlStatus, ProductSummary } from '../types';
+import type { AdminCatalogItem, BulkImportResponse, ProductSummary } from '../types';
 import { formatBulkImportMessage, parseAsins } from '../utils/parseAsins';
 import { formatLinkedOwnProduct } from '../utils/productLabels';
 
@@ -23,31 +23,8 @@ type Tab = 'products' | 'competitors';
 
 const cellWrap = 'min-w-0 break-words whitespace-normal leading-snug [overflow-wrap:anywhere]';
 
-function mergeCrawlFieldsFromCatalog<
-  T extends { id: number; lastCrawlAt: string | null; lastCrawlStatus: CrawlStatus | null },
->(items: T[], catalog: AdminCatalogItem[], watchIds: number[]): T[] {
-  const catalogById = new Map(catalog.map((c) => [c.id, c]));
-  const watchSet = new Set(watchIds);
-
-  return items.map((item) => {
-    const remote = catalogById.get(item.id);
-    if (!remote) return item;
-
-    if (
-      watchSet.has(item.id) &&
-      remote.lastCrawlStatus !== 'PENDING' &&
-      remote.lastCrawlAt === item.lastCrawlAt &&
-      remote.lastCrawlStatus === item.lastCrawlStatus
-    ) {
-      return { ...item, lastCrawlStatus: 'PENDING' };
-    }
-
-    return {
-      ...item,
-      lastCrawlStatus: remote.lastCrawlStatus,
-      lastCrawlAt: remote.lastCrawlAt,
-    };
-  });
+function crawlMetaFor(catalog: AdminCatalogItem[], id: number) {
+  return catalog.find((item) => item.id === id);
 }
 
 function CrawlTimeCell({ value }: { value: string | null }) {
@@ -125,7 +102,7 @@ export default function AdminPage() {
   const [editCompetitorAsin, setEditCompetitorAsin] = useState('');
   const [editCompetitorOwnProductId, setEditCompetitorOwnProductId] = useState<number | ''>('');
   const [crawlWatchActive, setCrawlWatchActive] = useState(false);
-  const [crawlWatchIds, setCrawlWatchIds] = useState<number[]>([]);
+  const [catalog, setCatalog] = useState<AdminCatalogItem[]>([]);
 
   const markCrawlPending = (ids: number[]) => {
     const idSet = new Set(ids);
@@ -137,81 +114,65 @@ export default function AdminPage() {
     );
   };
 
-  const beginCrawlWatch = (ids: number[]) => {
-    if (ids.length > 0) {
-      markCrawlPending(ids);
-      setCrawlWatchIds((prev) => [...new Set([...prev, ...ids])]);
-    }
+  const beginCrawlWatch = () => {
     setCrawlWatchActive(true);
   };
 
-  const refreshCrawlStatus = async (extraWatchIds: number[] = []) => {
-    const activeWatchIds = [...new Set([...crawlWatchIds, ...extraWatchIds])];
-    const [p, catalog] = await Promise.all([
+  const refreshCrawlStatus = async () => {
+    const [p, nextCatalog] = await Promise.all([
       fetchProducts(undefined, { fresh: true }),
       fetchProductCatalog(),
     ]);
-    const mergedProducts = mergeCrawlFieldsFromCatalog(p, catalog, activeWatchIds);
-    setProducts(mergedProducts);
+    setCatalog(nextCatalog);
+    setProducts(p);
 
     if (ownProductId !== '') {
       const links = await fetchCompetitorLinks(Number(ownProductId));
-      setCompetitorLinks(mergeCrawlFieldsFromCatalog(links, catalog, activeWatchIds));
+      setCompetitorLinks(links);
     }
 
-    const stillWatching = activeWatchIds.filter((id) => {
-      const remote = catalog.find((item) => item.id === id);
-      return remote?.lastCrawlStatus === 'PENDING';
-    });
-    setCrawlWatchIds(stillWatching);
-
-    const anyPending =
-      catalog.some((item) => item.lastCrawlStatus === 'PENDING') || stillWatching.length > 0;
+    const anyPending = nextCatalog.some((item) => item.lastCrawlStatus === 'PENDING');
     if (!anyPending) setCrawlWatchActive(false);
-    return mergedProducts;
+    return p;
   };
 
   const loadProducts = async () => {
-    const [p, catalog] = await Promise.all([
+    const [p, nextCatalog] = await Promise.all([
       fetchProducts(undefined, { fresh: true }),
       fetchProductCatalog(),
     ]);
-    const mergedProducts = mergeCrawlFieldsFromCatalog(p, catalog, []);
-    setProducts(mergedProducts);
+    setCatalog(nextCatalog);
+    setProducts(p);
 
-    const pendingIds = catalog
+    const pendingIds = nextCatalog
       .filter((item) => item.lastCrawlStatus === 'PENDING')
       .map((item) => item.id);
     if (pendingIds.length > 0) {
-      setCrawlWatchIds(pendingIds);
       setCrawlWatchActive(true);
     }
 
-    if (mergedProducts.length > 0 && ownProductId === '') setOwnProductId(mergedProducts[0].id);
+    if (p.length > 0 && ownProductId === '') setOwnProductId(p[0].id);
     if (
-      mergedProducts.length > 0 &&
+      p.length > 0 &&
       ownProductId !== '' &&
-      !mergedProducts.some((product) => product.id === ownProductId)
+      !p.some((product) => product.id === ownProductId)
     ) {
-      setOwnProductId(mergedProducts[0].id);
+      setOwnProductId(p[0].id);
     }
-    if (mergedProducts.length === 0) setOwnProductId('');
-    return { products: mergedProducts, catalog };
+    if (p.length === 0) setOwnProductId('');
+    return { products: p, catalog: nextCatalog };
   };
 
-  const loadCompetitorLinks = async (productId: number, catalog?: AdminCatalogItem[]) => {
+  const loadCompetitorLinks = async (productId: number) => {
     const links = await fetchCompetitorLinks(productId);
-    const mergedLinks = catalog
-      ? mergeCrawlFieldsFromCatalog(links, catalog, crawlWatchIds)
-      : links;
-    setCompetitorLinks(mergedLinks);
-    return mergedLinks;
+    setCompetitorLinks(links);
+    return links;
   };
 
   const load = async () => {
-    const { products: mergedProducts, catalog } = await loadProducts();
-    if (mergedProducts.length > 0 && ownProductId !== '') {
-      await loadCompetitorLinks(Number(ownProductId), catalog);
+    const { products: loadedProducts } = await loadProducts();
+    if (loadedProducts.length > 0 && ownProductId !== '') {
+      await loadCompetitorLinks(Number(ownProductId));
     } else {
       setCompetitorLinks([]);
     }
@@ -223,19 +184,11 @@ export default function AdminPage() {
 
   useEffect(() => {
     if (!authed || ownProductId === '') return;
-    fetchProductCatalog()
-      .then((catalog) =>
-        fetchCompetitorLinks(Number(ownProductId)).then((links) =>
-          setCompetitorLinks(mergeCrawlFieldsFromCatalog(links, catalog, crawlWatchIds)),
-        ),
-      )
-      .catch(() => setError('Failed to load competitor links'));
+    loadCompetitorLinks(Number(ownProductId)).catch(() => setError('Failed to load competitor links'));
   }, [authed, ownProductId]);
 
   const hasPendingCrawl =
-    crawlWatchActive ||
-    products.some((p) => p.lastCrawlStatus === 'PENDING') ||
-    competitorLinks.some((c) => c.lastCrawlStatus === 'PENDING');
+    crawlWatchActive || catalog.some((item) => item.lastCrawlStatus === 'PENDING');
 
   useEffect(() => {
     if (!authed || !hasPendingCrawl) return;
@@ -293,8 +246,11 @@ export default function AdminPage() {
       const newIds = result.results
         .filter((item) => item.success && item.productId != null)
         .map((item) => item.productId as number);
-      if (newIds.length > 0) beginCrawlWatch(newIds);
-      await refreshCrawlStatus(newIds);
+      if (newIds.length > 0) {
+        markCrawlPending(newIds);
+        beginCrawlWatch();
+      }
+      await refreshCrawlStatus();
     } catch {
       setError('Failed to add products — check ASIN format');
     } finally {
@@ -362,8 +318,9 @@ export default function AdminPage() {
       const newIds = result.results
         .filter((item) => item.success && item.productId != null)
         .map((item) => item.productId as number);
-      beginCrawlWatch([ownProductId, ...newIds]);
-      await refreshCrawlStatus([ownProductId, ...newIds]);
+      markCrawlPending([ownProductId, ...newIds]);
+      beginCrawlWatch();
+      await refreshCrawlStatus();
     } catch {
       setError('Failed to add competitors');
     } finally {
@@ -382,9 +339,10 @@ export default function AdminPage() {
       } catch {
         // competitor links optional for status watch
       }
-      beginCrawlWatch(watchIds);
+      markCrawlPending(watchIds);
+      beginCrawlWatch();
       notify('Crawl started for your product and all linked competitors');
-      await refreshCrawlStatus(watchIds);
+      await refreshCrawlStatus();
     } catch {
       setError('Could not start crawl — another crawl may already be running');
     }
@@ -393,9 +351,10 @@ export default function AdminPage() {
   const handleCompetitorCrawl = async (id: number) => {
     try {
       await triggerProductCrawl(id);
-      beginCrawlWatch([id]);
+      markCrawlPending([id]);
+      beginCrawlWatch();
       notify(`Crawl started for competitor product ${id}`);
-      await refreshCrawlStatus([id]);
+      await refreshCrawlStatus();
     } catch {
       setError('Could not start crawl — another crawl may already be running');
     }
@@ -429,9 +388,10 @@ export default function AdminPage() {
       } catch {
         // ignore
       }
-      beginCrawlWatch(watchIds);
+      markCrawlPending(watchIds);
+      beginCrawlWatch();
       notify('Product updated — crawling your product and all linked competitors…');
-      await refreshCrawlStatus(watchIds);
+      await refreshCrawlStatus();
     } catch {
       setError('Failed to update product — check listing ID or duplicates');
     }
@@ -478,9 +438,10 @@ export default function AdminPage() {
       } catch {
         // ignore
       }
-      beginCrawlWatch(watchIds);
+      markCrawlPending(watchIds);
+      beginCrawlWatch();
       notify('Competitor updated — crawling linked product and all its competitors…');
-      await refreshCrawlStatus(watchIds);
+      await refreshCrawlStatus();
     } catch {
       setError('Failed to update competitor — check listing ID, product link, or duplicates');
     }
@@ -603,7 +564,9 @@ export default function AdminPage() {
                 </tr>
               </thead>
               <tbody>
-                {products.map((p) => (
+                {products.map((p) => {
+                  const crawlMeta = crawlMetaFor(catalog, p.id);
+                  return (
                   <tr key={p.id} className="border-t border-slate-100">
                     <td className="px-2 py-2 font-medium sm:px-4 sm:py-3">{p.id}</td>
                     <td className="px-2 py-2 sm:px-4 sm:py-3">
@@ -621,8 +584,12 @@ export default function AdminPage() {
                         p.name ?? '—'
                       )}
                     </td>
-                    <td className="px-2 py-2 sm:px-4 sm:py-3"><StatusBadge status={p.lastCrawlStatus} /></td>
-                    <td className="min-w-0 px-2 py-2 sm:px-4 sm:py-3"><CrawlTimeCell value={p.lastCrawlAt} /></td>
+                    <td className="px-2 py-2 sm:px-4 sm:py-3">
+                      <StatusBadge status={crawlMeta?.lastCrawlStatus ?? p.lastCrawlStatus} />
+                    </td>
+                    <td className="min-w-0 px-2 py-2 sm:px-4 sm:py-3">
+                      <CrawlTimeCell value={crawlMeta?.lastCrawlAt ?? p.lastCrawlAt} />
+                    </td>
                     <td className="min-w-0 px-2 py-2 sm:px-4 sm:py-3">
                       {editingProductId === p.id ? (
                         <>
@@ -646,7 +613,8 @@ export default function AdminPage() {
                       )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -695,13 +663,15 @@ export default function AdminPage() {
           ) : (
             <>
               <ul className="mt-3 divide-y divide-slate-200 rounded border border-slate-200 lg:hidden sm:mt-4">
-                {competitorLinks.map((item) => (
+                {competitorLinks.map((item) => {
+                  const crawlMeta = crawlMetaFor(catalog, item.id);
+                  return (
                   <li key={item.linkId ?? item.id} className="px-3 py-3 sm:px-4">
                     <div className="flex items-start justify-between gap-2">
                       <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-slate-700">
                         #{item.id}
                       </span>
-                      <StatusBadge status={item.lastCrawlStatus} />
+                      <StatusBadge status={crawlMeta?.lastCrawlStatus ?? item.lastCrawlStatus} />
                     </div>
                     <p className={`mt-2 font-medium text-slate-800 ${cellWrap}`}>{item.name ?? '—'}</p>
                     <p className="mt-1 text-xs text-slate-500">
@@ -712,7 +682,7 @@ export default function AdminPage() {
                     </p>
                     <div className="mt-2 flex items-start gap-2 text-xs text-slate-500">
                       <span className="shrink-0">Last crawl</span>
-                      <CrawlTimeCell value={item.lastCrawlAt} />
+                      <CrawlTimeCell value={crawlMeta?.lastCrawlAt ?? item.lastCrawlAt} />
                     </div>
                     <div className="mt-3 border-t border-slate-100 pt-3">
                       {editingLinkId === item.linkId ? (
@@ -761,7 +731,8 @@ export default function AdminPage() {
                       )}
                     </div>
                   </li>
-                ))}
+                  );
+                })}
               </ul>
 
               <div className="mt-3 hidden min-w-0 max-w-full overflow-hidden rounded border border-slate-200 lg:block sm:mt-4">
@@ -786,7 +757,9 @@ export default function AdminPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {competitorLinks.map((item) => (
+                      {competitorLinks.map((item) => {
+                        const crawlMeta = crawlMetaFor(catalog, item.id);
+                        return (
                         <tr key={item.linkId ?? item.id} className="border-t border-slate-100 align-top">
                           <td className="min-w-0 px-3 py-3 font-medium tabular-nums">{item.id}</td>
                           <td className={`px-3 py-3 ${cellWrap}`}>{item.name ?? '—'}</td>
@@ -805,10 +778,10 @@ export default function AdminPage() {
                             )}
                           </td>
                           <td className="min-w-0 px-3 py-3">
-                            <StatusBadge status={item.lastCrawlStatus} />
+                            <StatusBadge status={crawlMeta?.lastCrawlStatus ?? item.lastCrawlStatus} />
                           </td>
                           <td className="min-w-0 px-3 py-3">
-                            <CrawlTimeCell value={item.lastCrawlAt} />
+                            <CrawlTimeCell value={crawlMeta?.lastCrawlAt ?? item.lastCrawlAt} />
                           </td>
                           <td className="min-w-0 px-3 py-3">
                             {editingLinkId === item.linkId ? (
@@ -848,7 +821,8 @@ export default function AdminPage() {
                             )}
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
