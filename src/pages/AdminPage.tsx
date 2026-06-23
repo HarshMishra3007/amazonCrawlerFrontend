@@ -15,13 +15,40 @@ import { fetchProducts } from '../api/products';
 import { clearAuth, getStoredAuth, storeAuth } from '../api/client';
 import OwnProductSelect from '../components/OwnProductSelect';
 import StatusBadge from '../components/StatusBadge';
-import type { AdminCatalogItem, BulkImportResponse, ProductSummary } from '../types';
+import type { AdminCatalogItem, BulkImportResponse, CrawlStatus, ProductSummary } from '../types';
 import { formatBulkImportMessage, parseAsins } from '../utils/parseAsins';
 import { formatLinkedOwnProduct } from '../utils/productLabels';
 
 type Tab = 'products' | 'competitors';
 
 const cellWrap = 'min-w-0 break-words whitespace-normal leading-snug [overflow-wrap:anywhere]';
+
+function mergeCrawlFieldsFromCatalog<
+  T extends { id: number; lastCrawlAt: string | null; lastCrawlStatus: CrawlStatus | null },
+>(items: T[], catalog: AdminCatalogItem[], watchIds: number[]): T[] {
+  const catalogById = new Map(catalog.map((c) => [c.id, c]));
+  const watchSet = new Set(watchIds);
+
+  return items.map((item) => {
+    const remote = catalogById.get(item.id);
+    if (!remote) return item;
+
+    if (
+      watchSet.has(item.id) &&
+      remote.lastCrawlStatus !== 'PENDING' &&
+      remote.lastCrawlAt === item.lastCrawlAt &&
+      remote.lastCrawlStatus === item.lastCrawlStatus
+    ) {
+      return { ...item, lastCrawlStatus: 'PENDING' };
+    }
+
+    return {
+      ...item,
+      lastCrawlStatus: remote.lastCrawlStatus,
+      lastCrawlAt: remote.lastCrawlAt,
+    };
+  });
+}
 
 function CrawlTimeCell({ value }: { value: string | null }) {
   if (!value) {
@@ -98,6 +125,7 @@ export default function AdminPage() {
   const [editCompetitorAsin, setEditCompetitorAsin] = useState('');
   const [editCompetitorOwnProductId, setEditCompetitorOwnProductId] = useState<number | ''>('');
   const [crawlWatchActive, setCrawlWatchActive] = useState(false);
+  const [crawlWatchIds, setCrawlWatchIds] = useState<number[]>([]);
 
   const markCrawlPending = (ids: number[]) => {
     const idSet = new Set(ids);
@@ -110,23 +138,37 @@ export default function AdminPage() {
   };
 
   const beginCrawlWatch = (ids: number[]) => {
-    if (ids.length > 0) markCrawlPending(ids);
+    if (ids.length > 0) {
+      markCrawlPending(ids);
+      setCrawlWatchIds((prev) => [...new Set([...prev, ...ids])]);
+    }
     setCrawlWatchActive(true);
   };
 
-  const refreshCrawlStatus = async () => {
+  const refreshCrawlStatus = async (extraWatchIds: number[] = []) => {
+    const activeWatchIds = [...new Set([...crawlWatchIds, ...extraWatchIds])];
     const [p, catalog] = await Promise.all([
       fetchProducts(undefined, { fresh: true }),
       fetchProductCatalog(),
     ]);
-    setProducts(p);
+    const mergedProducts = mergeCrawlFieldsFromCatalog(p, catalog, activeWatchIds);
+    setProducts(mergedProducts);
+
     if (ownProductId !== '') {
       const links = await fetchCompetitorLinks(Number(ownProductId));
-      setCompetitorLinks(links);
+      setCompetitorLinks(mergeCrawlFieldsFromCatalog(links, catalog, activeWatchIds));
     }
-    const anyPending = catalog.some((item) => item.lastCrawlStatus === 'PENDING');
+
+    const stillWatching = activeWatchIds.filter((id) => {
+      const remote = catalog.find((item) => item.id === id);
+      return remote?.lastCrawlStatus === 'PENDING';
+    });
+    setCrawlWatchIds(stillWatching);
+
+    const anyPending =
+      catalog.some((item) => item.lastCrawlStatus === 'PENDING') || stillWatching.length > 0;
     if (!anyPending) setCrawlWatchActive(false);
-    return p;
+    return mergedProducts;
   };
 
   const loadProducts = async () => {
@@ -226,7 +268,7 @@ export default function AdminPage() {
         .filter((item) => item.success && item.productId != null)
         .map((item) => item.productId as number);
       if (newIds.length > 0) beginCrawlWatch(newIds);
-      await refreshCrawlStatus();
+      await refreshCrawlStatus(newIds);
     } catch {
       setError('Failed to add products — check ASIN format');
     } finally {
@@ -295,7 +337,7 @@ export default function AdminPage() {
         .filter((item) => item.success && item.productId != null)
         .map((item) => item.productId as number);
       beginCrawlWatch([ownProductId, ...newIds]);
-      await refreshCrawlStatus();
+      await refreshCrawlStatus([ownProductId, ...newIds]);
     } catch {
       setError('Failed to add competitors');
     } finally {
@@ -316,7 +358,7 @@ export default function AdminPage() {
       }
       beginCrawlWatch(watchIds);
       notify('Crawl started for your product and all linked competitors');
-      await refreshCrawlStatus();
+      await refreshCrawlStatus(watchIds);
     } catch {
       setError('Could not start crawl — another crawl may already be running');
     }
@@ -327,7 +369,7 @@ export default function AdminPage() {
       await triggerProductCrawl(id);
       beginCrawlWatch([id]);
       notify(`Crawl started for competitor product ${id}`);
-      await refreshCrawlStatus();
+      await refreshCrawlStatus([id]);
     } catch {
       setError('Could not start crawl — another crawl may already be running');
     }
@@ -363,7 +405,7 @@ export default function AdminPage() {
       }
       beginCrawlWatch(watchIds);
       notify('Product updated — crawling your product and all linked competitors…');
-      await refreshCrawlStatus();
+      await refreshCrawlStatus(watchIds);
     } catch {
       setError('Failed to update product — check listing ID or duplicates');
     }
@@ -412,7 +454,7 @@ export default function AdminPage() {
       }
       beginCrawlWatch(watchIds);
       notify('Competitor updated — crawling linked product and all its competitors…');
-      await refreshCrawlStatus();
+      await refreshCrawlStatus(watchIds);
     } catch {
       setError('Failed to update competitor — check listing ID, product link, or duplicates');
     }

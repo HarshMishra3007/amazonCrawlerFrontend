@@ -6,10 +6,11 @@ React dashboard for the [Amazon Product Intelligence API](https://github.com/Har
 
 | | URL |
 |---|-----|
-| **Frontend** | Deploy on Netlify — set `VITE_API_URL` below, then add your Netlify URL here |
+| **Live app** | https://amazoncrawler.netlify.app |
 | **Backend API** | https://amazoncrawlerbackend.onrender.com |
 | **Frontend repo** | https://github.com/HarshMishra3007/amazonCrawlerFrontend |
 | **Backend repo** | https://github.com/HarshMishra3007/amazonCrawlerBackend |
+| **Project overview** | [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) (architecture + why crawls may fail in prod) |
 
 ## Features
 
@@ -39,10 +40,10 @@ Set `CORS_ALLOWED_ORIGINS=http://localhost:5173` on the backend for local dev.
 |----------|-------|
 | `VITE_API_URL` | `https://amazoncrawlerbackend.onrender.com` |
 
-4. On **Render** (backend), set `CORS_ALLOWED_ORIGINS` to your Netlify URL:
+4. On **Render** (backend), set `CORS_ALLOWED_ORIGINS`:
 
 ```
-https://your-site.netlify.app,http://localhost:5173
+https://amazoncrawler.netlify.app,http://localhost:5173
 ```
 
 SPA routing: `public/_redirects` and `netlify.toml`.
